@@ -40,6 +40,8 @@ const state = reactive({
   running: false,
   /** DeepFilterNet3 DLL 是否可用 */
   deepfilterAvailable: false,
+  /** 实际生效的降噪模型状态 { requested, actual, fallback } */
+  denoiseStatus: { requested: "", actual: "", fallback: false },
 });
 
 const stats = reactive({
@@ -332,6 +334,20 @@ export function stopMeterPolling() {
 // ── 主 composable ───────────────────────────────────────────
 
 export function useAudioPipeline() {
+  /** 拉取后端实际生效的降噪模型（含回退信息） */
+  async function refreshDenoiseStatus() {
+    try {
+      const s = await invoke("dn_denoise_status");
+      if (s) {
+        state.denoiseStatus = {
+          requested: s.requested || "",
+          actual: s.actual || "",
+          fallback: !!s.fallback,
+        };
+      }
+    } catch {}
+  }
+
   /** 把当前配置推给后端并按需重启 */
   async function apply(rebuild = true) {
     persist();
@@ -345,11 +361,13 @@ export function useAudioPipeline() {
     } catch (e) {
       console.error("[pipeline] 应用配置失败", e);
     }
+    await refreshDenoiseStatus();
   }
 
   return {
     state: readonly(state),
     stats: readonly(stats),
+    refreshDenoiseStatus,
 
     /** 判断某个索引的节点是否被锁定（链首 source 或链尾 sink） */
     isLockedNode,
@@ -393,6 +411,7 @@ export function useAudioPipeline() {
           if (state.running) startStatsPolling();
         }
       }
+      await refreshDenoiseStatus();
     },
 
     async refreshDevices() {
@@ -427,6 +446,7 @@ export function useAudioPipeline() {
           state.running = true;
           playStartSound();
           startStatsPolling();
+          await refreshDenoiseStatus();
         } catch (e) {
           console.error("[pipeline] 启动失败", e);
           state.config.audioProcessingOn = false;

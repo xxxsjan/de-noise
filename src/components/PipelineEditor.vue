@@ -207,7 +207,21 @@
             :key="spec.key"
             class="flex items-center gap-2"
           >
-            <span class="w-20 shrink-0 text-[11px] text-[#8e8e93]">{{ spec.label }}</span>
+            <span class="flex w-20 shrink-0 items-center gap-1 text-[11px] text-[#8e8e93]">
+              <span class="truncate">{{ spec.label }}</span>
+              <span
+                v-if="helpFor(node.kind, spec.key)"
+                class="group relative inline-flex h-3.5 w-3.5 shrink-0 cursor-help items-center justify-center rounded-full bg-white/15 text-[9px] font-bold text-[#c7c7cc]"
+              >
+                ?
+                <span
+                  class="pointer-events-none absolute left-0 top-5 z-40 hidden w-60 rounded-lg p-2 text-left text-[11px] font-normal leading-relaxed text-[#e5e7eb] shadow-xl group-hover:block"
+                  style="background: rgba(20, 20, 22, 0.98); border: 1px solid rgba(255, 255, 255, 0.12)"
+                >
+                  {{ helpFor(node.kind, spec.key) }}
+                </span>
+              </span>
+            </span>
 
             <!-- 枚举 -->
             <select
@@ -459,6 +473,19 @@ function pluginName(kind) {
 function paramSpecs(kind) {
   const d = (state.plugins || []).find((p) => p.kind === kind);
   return d?.params || [];
+}
+
+/** 参数说明（悬停问号提示）；键为 `kind:key` */
+const PARAM_HELP = {
+  "agc:gate_on":
+    "噪声门：静音时把残余噪声压掉。如果发现“说话第一个字被吞”，把「噪声门开速」调高（如 0.5–0.6），或直接把噪声门关掉。",
+  "agc:gate_attack":
+    "开速：0–1，越大越快到满音量。默认 0.15 偏慢（约 60–80ms 才开满），最容易吞首字；调到 0.5–0.6 可明显改善。",
+  "agc:gate_release":
+    "关速：0–1，越大越快在安静时关小。默认 0.03 较平滑；一般不用改，调太大会出现“呼吸感”。",
+};
+function helpFor(kind, key) {
+  return PARAM_HELP[`${kind}:${key}`] || "";
 }
 
 /** 参数旁显示值：% 类按倍率×100，其余原样 + 单位 */

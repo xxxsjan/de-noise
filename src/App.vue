@@ -43,6 +43,21 @@ async function checkVbCable() {
   }
 }
 
+/** VB-Cable 检测结果弹窗 */
+const showVbDialog = ref(false);
+const vbText = computed(() => {
+  if (vbCableInstalled.value === true)
+    return "已检测到 VB-Cable 虚拟声卡：把输出设备选为 CABLE Input，其他软件麦克风选 CABLE Output 即可获得降噪后声音。";
+  if (vbCableInstalled.value === false)
+    return "未检测到 VB-Cable 虚拟声卡。需要让会议/直播软件用上降噪后的麦克风时，请先安装 VB-Cable。";
+  return "正在检测 VB-Cable…";
+});
+async function openVbDialog() {
+  showVbDialog.value = true;
+  vbCableInstalled.value = null;
+  await checkVbCable();
+}
+
 function fmtDb(v) {
   const n = Number(v);
   if (!Number.isFinite(n) || n <= -59.9) return "-60.0 dB";
@@ -53,6 +68,10 @@ function fmtDb(v) {
 const pipelineReady = ref(false);
 
 let unlistenTray = null;
+let unlistenFallback = null;
+/** 降噪模型回退提示（自动消失） */
+const fallbackToast = ref("");
+let fallbackTimer = 0;
 
 onMounted(async () => {
   try {
@@ -67,47 +86,74 @@ onMounted(async () => {
       pipeline.setAudioProcessing(!!event.payload);
     });
   } catch {}
+
+  // 降噪模型加载失败回退（如 PureVox → RNNoise）
+  try {
+    unlistenFallback = await listen("denoise-fallback", (event) => {
+      const p = event.payload || {};
+      fallbackToast.value = `${p.requested || "所选模型"} 加载失败，已回退 ${p.actual || "RNNoise"}`;
+      if (fallbackTimer) clearTimeout(fallbackTimer);
+      fallbackTimer = setTimeout(() => {
+        fallbackToast.value = "";
+      }, 6000);
+    });
+  } catch {}
 });
 
 onUnmounted(() => {
   try {
     unlistenTray?.();
   } catch {}
+  try {
+    unlistenFallback?.();
+  } catch {}
+  if (fallbackTimer) clearTimeout(fallbackTimer);
 });
 </script>
 
 <template>
   <div class="denoise-root box-border flex h-full w-full flex-col overflow-hidden text-[#f5f5f7]">
+    <!-- 降噪模型回退提示 -->
+    <div
+      v-if="fallbackToast"
+      class="pointer-events-none fixed left-1/2 top-3 z-50 -translate-x-1/2 rounded-[12px] px-4 py-2 text-[12.5px] font-medium shadow-xl"
+      style="background: rgba(255, 159, 10, 0.95); color: #1c1c1e"
+    >
+      {{ fallbackToast }}
+    </div>
+
     <header class="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] px-4 py-3">
       <div class="flex min-w-0 items-center gap-2.5">
-        <span
-          class="flex h-7 w-7 shrink-0 items-center justify-center rounded-[9px] text-white"
-          style="background: #0a84ff"
-          aria-hidden="true"
-        >
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="h-4 w-4">
-            <rect x="9.3" y="4.5" width="5.4" height="8" rx="2.7" />
-            <path d="M12 12.5v3" />
-            <path d="M8.8 19.2h6.4" />
-            <path d="M7.6 12.2h1.4l1.2-2.2 1.4 4.4 1.6-6.2 1.4 4.2 1.2-2.2h1.4" />
-          </svg>
-        </span>
-        <div class="min-w-0">
+        <img
+          src="/logo.png"
+          alt="de-noise logo"
+          class="h-7 w-7 shrink-0 rounded-[9px] object-cover"
+          draggable="false"
+        />
+        <div class="flex min-w-0 items-center gap-2">
           <div class="truncate text-[15px] font-semibold tracking-tight">de-noise 降噪</div>
+          <span
+            class="shrink-0 rounded-full px-2.5 py-1 text-[11px] font-medium"
+            :style="
+              processingOn
+                ? 'background: rgba(48, 209, 88, 0.18); color: #30d158'
+                : 'background: rgba(120, 120, 128, 0.24); color: #98989d'
+            "
+          >
+            {{ processingOn ? "运行中" : "已停止" }}
+          </span>
         </div>
       </div>
 
       <div class="flex items-center gap-2">
-        <span
-          class="rounded-full px-2.5 py-1 text-[11px] font-medium"
-          :style="
-            processingOn
-              ? 'background: rgba(48, 209, 88, 0.18); color: #30d158'
-              : 'background: rgba(120, 120, 128, 0.24); color: #98989d'
-          "
+        <button
+          type="button"
+          class="shrink-0 cursor-pointer rounded-full border-0 bg-white/5 px-3 py-1.5 text-[12px] font-medium text-[#0a84ff] transition-colors hover:bg-white/10"
+          title="检测 VB-Cable 虚拟声卡"
+          @click="openVbDialog"
         >
-          {{ processingOn ? "运行中" : "已停止" }}
-        </span>
+          检测 VB-Cable
+        </button>
         <button
           type="button"
           class="cursor-pointer rounded-full border-0 px-4 py-1.5 text-[12.5px] font-semibold transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
@@ -125,42 +171,6 @@ onUnmounted(() => {
       </div>
     </header>
 
-    <!-- VB-Cable 检测提示 -->
-    <div class="shrink-0 px-4 pt-3">
-      <div class="flex items-center gap-3 rounded-[14px] px-3.5 py-2.5" style="background: rgba(44, 44, 46, 0.88)">
-        <div class="flex min-w-0 flex-1 items-center gap-2">
-          <button
-            type="button"
-            class="shrink-0 cursor-pointer border-0 bg-transparent p-0 text-[13px] font-medium text-[#0a84ff] transition-opacity hover:opacity-80 focus:outline-none"
-            @click="checkVbCable"
-          >
-            检测 VB-Cable
-          </button>
-          <span
-            class="min-w-0 flex-1 text-[12px] leading-relaxed"
-            :style="{
-              color:
-                vbCableInstalled === true
-                  ? '#30d158'
-                  : vbCableInstalled === false
-                    ? '#ffd60a'
-                    : '#8e8e93',
-            }"
-          >
-            <template v-if="vbCableInstalled === true">
-              已检测到 VB-Cable 虚拟声卡：把输出设备选为 CABLE Input，其他软件麦克风选 CABLE Output 即可获得降噪后声音
-            </template>
-            <template v-else-if="vbCableInstalled === false">
-              未检测到 VB-Cable 虚拟声卡。需要让会议/直播软件用上降噪后的麦克风时，请先安装 VB-Cable
-            </template>
-            <template v-else>
-              点击检测 VB-Cable 是否已安装
-            </template>
-          </span>
-        </div>
-      </div>
-    </div>
-
     <div class="denoise-scroll flex min-h-0 flex-1 flex-col overflow-hidden p-4">
       <PipelineEditor v-if="pipelineReady" class="min-h-0 flex-1" />
       <p v-else class="m-0 py-8 text-center text-[13px] text-[#8e8e93]">正在加载流水线…</p>
@@ -169,10 +179,60 @@ onUnmounted(() => {
     <footer class="flex shrink-0 flex-wrap items-center gap-x-5 gap-y-1 border-t border-white/[0.08] px-4 py-2 text-[11px] tabular-nums text-[#8e8e93]">
       <span>帧数 {{ stats.framesProcessed }}</span>
       <span>处理器 {{ stats.processorCount }}</span>
+      <span
+        v-if="state.running && state.denoiseStatus?.actual"
+        :style="state.denoiseStatus.fallback ? 'color:#ffd60a' : ''"
+      >
+        降噪 {{ state.denoiseStatus.actual }}{{ state.denoiseStatus.fallback ? "（已回退）" : "" }}
+      </span>
       <span>输入 {{ fmtDb(stats.inputDb) }}</span>
       <span>输出 {{ fmtDb(stats.outputDb) }}</span>
       <span>延迟 {{ Number(stats.latencyMs || 0).toFixed(1) }} ms</span>
     </footer>
+
+    <!-- VB-Cable 检测结果弹窗 -->
+    <div
+      v-if="showVbDialog"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-black/55 px-4"
+      @click.self="showVbDialog = false"
+    >
+      <div class="w-[min(420px,88vw)] rounded-[16px] p-5 shadow-2xl" style="background: #2c2c2e">
+        <div class="flex items-center justify-between">
+          <div class="text-[14px] font-semibold">VB-Cable 检测</div>
+          <button
+            type="button"
+            class="cursor-pointer border-0 bg-transparent text-[18px] leading-none text-[#8e8e93] hover:text-white"
+            aria-label="关闭"
+            @click="showVbDialog = false"
+          >
+            ×
+          </button>
+        </div>
+        <p
+          class="mt-3 text-[12.5px] leading-relaxed"
+          :style="{
+            color:
+              vbCableInstalled === true
+                ? '#30d158'
+                : vbCableInstalled === false
+                  ? '#ffd60a'
+                  : '#8e8e93',
+          }"
+        >
+          {{ vbText }}
+        </p>
+        <div class="mt-4 flex justify-end">
+          <button
+            type="button"
+            class="cursor-pointer rounded-full border-0 px-4 py-1.5 text-[12.5px] font-semibold text-white"
+            style="background: #0a84ff"
+            @click="showVbDialog = false"
+          >
+            知道了
+          </button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 

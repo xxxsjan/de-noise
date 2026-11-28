@@ -5,8 +5,9 @@ mod rnnoise;
 use deepfilter::DeepFilterFFI;
 use purevox::PurevoxModel;
 use rnnoise::RnnoiseModel;
+use serde::Serialize;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 /// 应用资源目录（由 Tauri 的 `app.path().resource_dir()` 注入）
 static RESOURCE_DIR: OnceLock<PathBuf> = OnceLock::new();
@@ -19,6 +20,76 @@ pub fn set_resource_dir(dir: PathBuf) {
 /// 获取当前生效的资源目录
 pub fn app_resource_dir() -> Option<PathBuf> {
     RESOURCE_DIR.get().cloned()
+}
+
+// ──────────────────────────────────────────────────────────────────
+// 实际生效模型状态 / 回退通知
+// ──────────────────────────────────────────────────────────────────
+
+/// 最近一次创建降噪模型时的「请求模型 / 实际模型」状态
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DenoiseStatus {
+    /// 用户选择的模型
+    pub requested: String,
+    /// 实际加载成功的模型（加载失败时为回退的 RNNoise）
+    pub actual: String,
+    /// 是否发生了回退（requested != actual）
+    pub fallback: bool,
+}
+
+static ACTIVE_STATUS: OnceLock<Mutex<DenoiseStatus>> = OnceLock::new();
+/// 回退事件发射器（由外层注入，避免本模块直接依赖 tauri，方便单元测试）
+static FALLBACK_EMITTER: OnceLock<Box<dyn Fn(&DenoiseStatus) + Send + Sync>> = OnceLock::new();
+
+fn status_slot() -> &'static Mutex<DenoiseStatus> {
+    ACTIVE_STATUS.get_or_init(|| {
+        Mutex::new(DenoiseStatus {
+            requested: String::new(),
+            actual: String::new(),
+            fallback: false,
+        })
+    })
+}
+
+/// 注入回退事件发射器（setup 时调用一次）
+pub fn set_fallback_emitter(f: impl Fn(&DenoiseStatus) + Send + Sync + 'static) {
+    let _ = FALLBACK_EMITTER.set(Box::new(f));
+}
+
+/// 当前实际生效的降噪模型状态
+pub fn active_status() -> DenoiseStatus {
+    match status_slot().lock() {
+        Ok(g) => g.clone(),
+        Err(e) => e.into_inner().clone(),
+    }
+}
+
+/// 记录请求/实际模型；首次进入回退（或请求变化）时广播 `denoise-fallback` 事件
+fn record_status(requested: &str, model: &dyn DenoiseModel) {
+    let actual = model.name().to_string();
+    let fallback = actual != requested;
+    let changed = {
+        let mut s = match status_slot().lock() {
+            Ok(g) => g,
+            Err(e) => e.into_inner(),
+        };
+        let changed = s.requested != requested || s.actual != actual || s.fallback != fallback;
+        s.requested = requested.to_string();
+        s.actual = actual.clone();
+        s.fallback = fallback;
+        changed
+    };
+    if changed && fallback {
+        log::warn!("DENOISE: 模型回退 {requested} → {actual}");
+        if let Some(emit) = FALLBACK_EMITTER.get() {
+            emit(&DenoiseStatus {
+                requested: requested.to_string(),
+                actual,
+                fallback: true,
+            });
+        }
+    }
 }
 
 /// 降噪模型统一接口
@@ -96,19 +167,20 @@ fn resolve_dll_dir(base: &Path) -> Option<PathBuf> {
 /// 根据名称创建模型实例
 ///
 /// `resource_dir` 为 None 时会依次尝试：全局注入的资源目录 → 默认搜索路径。
-/// DeepFilterNet3 加载失败会回退到 RNNoise，保证管线永不中断。
+/// DeepFilterNet3 / PureVox 加载失败会回退到 RNNoise，保证管线永不中断。
 pub fn create_model(name: &str, resource_dir: Option<&Path>) -> Box<dyn DenoiseModel> {
-    match name {
+    let model: Box<dyn DenoiseModel> = match name {
         MODEL_DEEPFILTER => {
             let dir = resource_dir
                 .and_then(resolve_dll_dir)
                 .or_else(|| app_resource_dir().and_then(|p| resolve_dll_dir(&p)))
                 .or_else(default_resource_dir);
+            let mut built: Option<Box<dyn DenoiseModel>> = None;
             if let Some(dir) = dir {
                 match DeepFilterFFI::load(&dir) {
                     Ok(m) => {
                         log::info!("DENOISE: DeepFilterNet3 loaded from {:?}", dir);
-                        return Box::new(m);
+                        built = Some(Box::new(m));
                     }
                     Err(e) => {
                         log::warn!("DENOISE: DeepFilterNet3 加载失败，回退 RNNoise: {e}");
@@ -117,7 +189,7 @@ pub fn create_model(name: &str, resource_dir: Option<&Path>) -> Box<dyn DenoiseM
             } else {
                 log::warn!("DENOISE: 未找到资源目录，DeepFilterNet3 回退 RNNoise");
             }
-            Box::new(RnnoiseModel::new())
+            built.unwrap_or_else(|| Box::new(RnnoiseModel::new()))
         }
         MODEL_PUREVOX_D | MODEL_PUREVOX_F => {
             let preset = purevox_preset(name).expect("purevox preset");
@@ -125,11 +197,12 @@ pub fn create_model(name: &str, resource_dir: Option<&Path>) -> Box<dyn DenoiseM
                 .and_then(|d| resolve_purevox_dir(d, preset))
                 .or_else(|| app_resource_dir().and_then(|p| resolve_purevox_dir(&p, preset)))
                 .or_else(|| default_purevox_dir(preset));
+            let mut built: Option<Box<dyn DenoiseModel>> = None;
             if let Some(dir) = dir {
                 match PurevoxModel::load(&dir, name) {
                     Ok(m) => {
                         log::info!("DENOISE: PureVox loaded from {:?}", dir);
-                        return Box::new(m);
+                        built = Some(Box::new(m));
                     }
                     Err(e) => {
                         log::warn!("DENOISE: PureVox 加载失败，回退 RNNoise: {e}");
@@ -138,10 +211,12 @@ pub fn create_model(name: &str, resource_dir: Option<&Path>) -> Box<dyn DenoiseM
             } else {
                 log::warn!("DENOISE: 未找到 PureVox 资源目录，回退 RNNoise");
             }
-            Box::new(RnnoiseModel::new())
+            built.unwrap_or_else(|| Box::new(RnnoiseModel::new()))
         }
         _ => Box::new(RnnoiseModel::new()),
-    }
+    };
+    record_status(name, model.as_ref());
+    model
 }
 
 /// 显示名 → 模型目录名

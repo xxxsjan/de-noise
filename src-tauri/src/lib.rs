@@ -56,6 +56,12 @@ fn dn_deepfilter_available() -> bool {
     denoise::deepfilter_available(None)
 }
 
+/// 当前实际生效的降噪模型（含是否回退）
+#[tauri::command]
+fn dn_denoise_status() -> denoise::DenoiseStatus {
+    denoise::active_status()
+}
+
 #[tauri::command]
 fn dn_get_state() -> engine::DenoiseStats {
     engine::get_stats()
@@ -125,9 +131,17 @@ pub fn run() {
 
     tauri::Builder::default()
         .setup(|app| {
-            // 注入资源目录（DeepFilterNet3 DLL 查找用）
+            // 注入资源目录（DeepFilterNet3 DLL / PureVox 权重查找用）
             if let Ok(dir) = app.path().resource_dir() {
                 denoise::set_resource_dir(dir);
+            }
+            // 注入降噪模型回退事件发射器（保持 denoise 模块不依赖 tauri）
+            {
+                let handle = app.handle().clone();
+                denoise::set_fallback_emitter(move |st| {
+                    use tauri::Emitter;
+                    let _ = handle.emit("denoise-fallback", st.clone());
+                });
             }
 
             // 关闭窗口 = 隐藏到托盘，音频处理继续运行；真正退出走托盘菜单
@@ -192,6 +206,7 @@ pub fn run() {
             dn_vb_cable_available,
             dn_get_models,
             dn_deepfilter_available,
+            dn_denoise_status,
             dn_get_state,
             dn_get_spectrum,
             pl_get_plugins,

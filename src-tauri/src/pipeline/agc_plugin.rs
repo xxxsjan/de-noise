@@ -35,6 +35,11 @@ const VAD_MIN_THRESHOLD: f32 = 0.002;
 /// 默认目标电平 -30 dB ≈ 0.0316 线性 RMS
 const DEFAULT_TARGET_DB: f64 = -30.0;
 
+// 噪声门默认参数（与旧硬编码值一致，保证默认行为不变）
+const DEFAULT_GATE_ON: f64 = 1.0;
+const DEFAULT_GATE_ATTACK: f64 = 0.15;
+const DEFAULT_GATE_RELEASE: f64 = 0.03;
+
 fn db_to_linear(db: f64) -> f32 {
     10f64.powf(db / 20.0).clamp(1e-4, 1.0) as f32
 }
@@ -144,6 +149,8 @@ pub struct AgcPlugin {
     gain: f32,
     vad: VadState,
     noise_gate: NoiseGate,
+    /// 噪声门是否启用（关闭则完全不压安静段）
+    gate_enabled: bool,
     smoothed_rms: f32,
     hangover: u32,
     initialized: bool,
@@ -154,10 +161,14 @@ pub struct AgcPlugin {
 impl AgcPlugin {
     pub fn new(config: &PluginConfig) -> Self {
         let target_db = config.param("target_db", DEFAULT_TARGET_DB);
+        let mut noise_gate = NoiseGate::new(0.003);
+        noise_gate.attack_speed = config.param("gate_attack", DEFAULT_GATE_ATTACK).clamp(0.0, 1.0) as f32;
+        noise_gate.release_speed = config.param("gate_release", DEFAULT_GATE_RELEASE).clamp(0.0, 1.0) as f32;
         Self {
             gain: 1.0,
             vad: VadState::new(),
-            noise_gate: NoiseGate::new(0.003),
+            noise_gate,
+            gate_enabled: config.param("gate_on", DEFAULT_GATE_ON) >= 0.5,
             smoothed_rms: 0.001,
             hangover: 0,
             initialized: false,
@@ -222,13 +233,20 @@ impl ProcessorPlugin for AgcPlugin {
             *sample *= self.gain;
         }
 
-        self.noise_gate.threshold = noise_floor * 3.0;
-        self.noise_gate.process(frame);
+        if self.gate_enabled {
+            self.noise_gate.threshold = noise_floor * 3.0;
+            self.noise_gate.process(frame);
+        }
     }
 
     fn apply_config(&mut self, config: &PluginConfig) {
         let target_db = config.param("target_db", DEFAULT_TARGET_DB);
         self.target_rms = db_to_linear(target_db);
+        self.gate_enabled = config.param("gate_on", DEFAULT_GATE_ON) >= 0.5;
+        self.noise_gate.attack_speed =
+            config.param("gate_attack", DEFAULT_GATE_ATTACK).clamp(0.0, 1.0) as f32;
+        self.noise_gate.release_speed =
+            config.param("gate_release", DEFAULT_GATE_RELEASE).clamp(0.0, 1.0) as f32;
     }
 
     fn reset(&mut self) {
