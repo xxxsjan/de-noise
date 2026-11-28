@@ -1,0 +1,145 @@
+//! dmdenoise：独立麦克风降噪工具。
+//!
+//! 从弹幕机（danmu-ji）中抽离出的降噪功能：
+//!   WASAPI 采集 → 插件链（音平表 / AGC / 增益 / 降噪 / 频谱）→ WASAPI 渲染
+//! 降噪模型：RNNoise（内置）与 DeepFilterNet3（可选 DLL）。
+
+mod audio_utils;
+mod debug;
+mod denoise;
+mod device;
+mod engine;
+mod mmcss;
+mod pipeline;
+mod wasapi_capture;
+mod wasapi_render;
+mod wasapi_util;
+
+use tauri::Manager;
+
+// ──────────────────────────────────────────────────────────────
+// 降噪音频引擎 commands
+// ──────────────────────────────────────────────────────────────
+
+#[tauri::command]
+fn dn_get_devices() -> Result<(Vec<engine::AudioDevice>, Vec<engine::AudioDevice>), String> {
+    Ok((engine::list_capture_devices(), engine::list_render_devices()))
+}
+
+/// 是否已安装 VB-Audio Virtual Cable 虚拟声卡（前端据此提示安装）
+#[tauri::command]
+fn dn_vb_cable_available() -> bool {
+    device::vb_cable_available()
+}
+
+#[tauri::command]
+fn dn_get_models() -> Vec<String> {
+    denoise::list_models().into_iter().map(|s| s.to_string()).collect()
+}
+
+/// DeepFilterNet3 是否可用（DLL 存在）。前端据此隐藏不可用的模型选项。
+#[tauri::command]
+fn dn_deepfilter_available() -> bool {
+    denoise::deepfilter_available(None)
+}
+
+#[tauri::command]
+fn dn_get_state() -> engine::DenoiseStats {
+    engine::get_stats()
+}
+
+// ── 流水线插件链 API ─────────────────────────────────────────
+
+/// 列出所有可用插件（前端据此渲染插件库）
+#[tauri::command]
+fn pl_get_plugins() -> Vec<pipeline::PluginDescriptor> {
+    pipeline::all_plugins()
+}
+
+/// 取当前管线配置
+#[tauri::command]
+fn pl_get_config() -> pipeline::PipelineConfig {
+    engine::get_config()
+}
+
+/// 应用管线配置（插件链增删/排序/参数）
+#[tauri::command]
+fn pl_apply_config(config: pipeline::PipelineConfig) -> Result<bool, String> {
+    let was_running = engine::is_running();
+    engine::set_config(config)?;
+    Ok(was_running)
+}
+
+/// 启动管线
+#[tauri::command]
+fn pl_start(config: pipeline::PipelineConfig) -> Result<(), String> {
+    engine::start(config)
+}
+
+/// 停止管线
+#[tauri::command]
+fn pl_stop() {
+    engine::stop();
+}
+
+#[tauri::command]
+fn pl_is_running() -> bool {
+    engine::is_running()
+}
+
+/// 取输入/输出电平（所有音平表实例里的最大值）
+#[tauri::command]
+fn pl_get_levels() -> (f32, f32) {
+    engine::get_levels()
+}
+
+/// 取各音平表实例的电平：{ "<插件实例 id>": dB }
+#[tauri::command]
+fn pl_get_meter_levels() -> std::collections::HashMap<String, f32> {
+    engine::get_meter_levels()
+}
+
+/// 取最新 FFT 频谱（48 个 bin）
+#[tauri::command]
+fn dn_get_spectrum() -> Vec<f32> {
+    engine::get_spectrum()
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let _ = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"))
+        .try_init();
+
+    tauri::Builder::default()
+        .setup(|app| {
+            // 注入资源目录（DeepFilterNet3 DLL 查找用）
+            if let Ok(dir) = app.path().resource_dir() {
+                denoise::set_resource_dir(dir);
+            }
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            dn_get_devices,
+            dn_vb_cable_available,
+            dn_get_models,
+            dn_deepfilter_available,
+            dn_get_state,
+            dn_get_spectrum,
+            pl_get_plugins,
+            pl_get_config,
+            pl_apply_config,
+            pl_start,
+            pl_stop,
+            pl_is_running,
+            pl_get_levels,
+            pl_get_meter_levels,
+        ])
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|_app_handle, event| {
+            // 退出前停掉音频线程，避免采集/渲染线程被强杀导致设备残留占用
+            if let tauri::RunEvent::ExitRequested { .. } = event {
+                engine::stop();
+            }
+        });
+}

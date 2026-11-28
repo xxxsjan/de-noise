@@ -1,0 +1,144 @@
+mod deepfilter;
+mod rnnoise;
+
+use deepfilter::DeepFilterFFI;
+use rnnoise::RnnoiseModel;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+/// 应用资源目录（由 Tauri 的 `app.path().resource_dir()` 注入）
+static RESOURCE_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+/// 设置资源目录（应用启动时调用一次）
+pub fn set_resource_dir(dir: PathBuf) {
+    let _ = RESOURCE_DIR.set(dir);
+}
+
+/// 获取当前生效的资源目录
+pub fn app_resource_dir() -> Option<PathBuf> {
+    RESOURCE_DIR.get().cloned()
+}
+
+/// 降噪模型统一接口
+///
+/// ══════════════════════════════════════════════════════════════
+/// 【管线范围约定 — 禁止修改】
+///
+/// 音频管线（capture → DSP → render）全程使用 normalized f32：
+///   范围: [-1.0, 1.0]
+///   采样率: 48kHz
+///   帧大小: 480 samples (10ms)
+///   声道: mono
+///
+/// 每个模型的 process_frame 接收 normalized f32 输入，
+/// 必须输出 normalized f32。
+///
+/// 模型内部需要自行处理范围转换（如 RNNoise 需要 i16 范围）。
+/// 调用方（engine.rs）不需要关心各模型的内部范围。
+///
+/// ⚠️ 不要修改 process_frame 的输入输出范围！
+/// ⚠️ 不要假设管线是 i16 范围！三线程重构后管线已改为 normalized！
+/// ══════════════════════════════════════════════════════════════
+pub trait DenoiseModel: Send {
+    /// 模型显示名称
+    fn name(&self) -> &str;
+    /// 处理一帧音频（480 samples）
+    /// 输入: normalized f32 [-1.0, 1.0]
+    /// 输出: normalized f32 [-1.0, 1.0]
+    fn process_frame(&mut self, output: &mut [f32], input: &[f32]);
+    /// 保存模型内部状态（归一化统计等），用于切换模型时保持适应性
+    fn save_state(&self) -> Option<Vec<u8>> { None }
+    /// 恢复模型内部状态
+    fn load_state(&mut self, _state: &[u8]) {}
+    /// 更新降噪强度（0-1），仅 DeepFilterNet 支持
+    fn update_strength(&mut self, _strength: f32) {}
+    /// 是否由模型内部控制强度（如果是，外部不做 strength mixing）
+    fn has_internal_strength_control(&self) -> bool { false }
+}
+
+/// 帧大小常量（480 samples = 10ms @ 48kHz）
+pub const FRAME_SIZE: usize = 480;
+
+/// 可选模型名（前端下拉框值 → 后端模型名）
+pub const MODEL_RNNOISE: &str = "RNNoise";
+pub const MODEL_DEEPFILTER: &str = "DeepFilterNet3";
+
+/// 列出所有可用模型
+pub fn list_models() -> Vec<&'static str> {
+    vec![MODEL_RNNOISE, MODEL_DEEPFILTER]
+}
+
+/// 在给定基准目录下解析 DLL 所在目录。
+///
+/// 打包配置把 DLL 放在 `resources/deepfilter/` 子目录，而 Tauri 注入的
+/// `resource_dir()` 是 `resources` 根本身，所以两种布局都要认。
+fn resolve_dll_dir(base: &Path) -> Option<PathBuf> {
+    const DLL: &str = "deepfilter_runtime_bridge.dll";
+    if base.join(DLL).exists() {
+        return Some(base.to_path_buf());
+    }
+    let sub = base.join("deepfilter");
+    if sub.join(DLL).exists() {
+        return Some(sub);
+    }
+    None
+}
+
+/// 根据名称创建模型实例
+///
+/// `resource_dir` 为 None 时会依次尝试：全局注入的资源目录 → 默认搜索路径。
+/// DeepFilterNet3 加载失败会回退到 RNNoise，保证管线永不中断。
+pub fn create_model(name: &str, resource_dir: Option<&Path>) -> Box<dyn DenoiseModel> {
+    match name {
+        MODEL_DEEPFILTER => {
+            let dir = resource_dir
+                .and_then(resolve_dll_dir)
+                .or_else(|| app_resource_dir().and_then(|p| resolve_dll_dir(&p)))
+                .or_else(default_resource_dir);
+            if let Some(dir) = dir {
+                match DeepFilterFFI::load(&dir) {
+                    Ok(m) => {
+                        log::info!("DENOISE: DeepFilterNet3 loaded from {:?}", dir);
+                        return Box::new(m);
+                    }
+                    Err(e) => {
+                        log::warn!("DENOISE: DeepFilterNet3 加载失败，回退 RNNoise: {e}");
+                    }
+                }
+            } else {
+                log::warn!("DENOISE: 未找到资源目录，DeepFilterNet3 回退 RNNoise");
+            }
+            Box::new(RnnoiseModel::new())
+        }
+        _ => Box::new(RnnoiseModel::new()),
+    }
+}
+
+/// DeepFilterNet3 DLL 是否可用（用于前端隐藏不可用的模型选项）
+pub fn deepfilter_available(resource_dir: Option<&Path>) -> bool {
+    if let Some(d) = resource_dir {
+        return resolve_dll_dir(d).is_some();
+    }
+    if let Some(d) = app_resource_dir() {
+        if resolve_dll_dir(&d).is_some() {
+            return true;
+        }
+    }
+    default_resource_dir().is_some()
+}
+
+/// 默认资源目录搜索路径（开发态 / 便携版）
+fn default_resource_dir() -> Option<PathBuf> {
+    const DLL: &str = "deepfilter_runtime_bridge.dll";
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join("deepfilter"));
+            candidates.push(dir.join("resources").join("deepfilter"));
+        }
+    }
+    // 开发态：cwd 可能是项目根目录或 src-tauri 目录
+    candidates.push(PathBuf::from("resources").join("deepfilter"));
+    candidates.push(PathBuf::from("src-tauri").join("resources").join("deepfilter"));
+    candidates.into_iter().find(|p| p.join(DLL).exists())
+}

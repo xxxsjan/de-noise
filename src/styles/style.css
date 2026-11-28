@@ -1,0 +1,169 @@
+@import "tailwindcss";
+
+@theme {
+  --color-brand: #396cd8;
+  --color-brand-50: #eff4ff;
+  --color-brand-100: #dbe6ff;
+  --color-brand-200: #b7cdff;
+  --color-brand-300: #88a8ff;
+  --color-brand-400: #5a82ff;
+  --color-brand-500: #396cd8;
+  --color-brand-600: #2f5bbf;
+  --color-brand-700: #264aa0;
+  --color-brand-800: #203e83;
+  --color-brand-900: #1c356a;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+  background-color: #181818;
+  color: #f6f6f6;
+  color-scheme: dark;
+  font-family: Inter, Avenir, Helvetica, Arial, sans-serif;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 400;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  -webkit-text-size-adjust: 100%;
+}
+
+/* Windows WebView 滚动条：弱化轨道，仅保留细窄的半透明滑块。 */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 4px;
+  height: 4px;
+}
+
+*::-webkit-scrollbar-track,
+*::-webkit-scrollbar-track-piece,
+*::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+*::-webkit-scrollbar-thumb {
+  border: 0;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.28);
+}
+
+@layer components {
+  .input-base {
+    @apply rounded-lg border border-gray-700 px-3 py-2 text-sm text-white outline-none;
+    background: rgba(15, 15, 15, 0.6);
+    font-family: inherit;
+  }
+  .input-base:focus {
+    @apply border-brand;
+  }
+  .input-base:disabled {
+    @apply text-gray-500 cursor-not-allowed;
+    background: #1f2937;
+  }
+
+  .btn-base {
+    @apply rounded-lg border border-gray-700 px-4 py-2 text-sm font-medium text-white cursor-pointer;
+    background: rgba(15, 15, 15, 0.6);
+    font-family: inherit;
+  }
+  .btn-base:disabled {
+    @apply opacity-50 cursor-not-allowed;
+  }
+
+  /* 主界面工具条芯片：聚合 / TTS / ASR / 历史 / 模拟 等 */
+  .toolbar-chip {
+    @apply inline-flex h-9 shrink-0 items-center gap-2 rounded-xl border border-white/10 bg-gradient-to-b from-white/[0.07] to-white/[0.02] px-3 text-[13px] font-medium text-gray-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)];
+    transition:
+      border-color 0.15s ease,
+      background-color 0.15s ease,
+      color 0.15s ease,
+      box-shadow 0.15s ease;
+  }
+  .toolbar-chip-action {
+    @apply cursor-pointer hover:border-white/20 hover:from-white/[0.11] hover:to-white/[0.04] hover:text-white;
+  }
+  .toolbar-chip-action:active {
+    @apply border-white/15 from-white/[0.05] to-transparent;
+  }
+  .toolbar-chip-gear {
+    @apply -mr-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-white/12 bg-white/[0.08] p-0 text-sky-200/90 cursor-pointer;
+    transition:
+      border-color 0.15s ease,
+      background-color 0.15s ease,
+      color 0.15s ease,
+      box-shadow 0.15s ease;
+  }
+  .toolbar-chip-gear:hover {
+    @apply border-brand/50 bg-brand/25 text-sky-100;
+    box-shadow: 0 0 0 1px rgba(57, 108, 216, 0.25);
+  }
+  .toolbar-chip-gear:active {
+    @apply bg-brand/35;
+  }
+
+  .range-base {
+    flex: 1;
+    accent-color: #396cd8;
+    min-width: 120px;
+  }
+
+  .checkbox-base {
+    accent-color: #396cd8;
+    width: 14px;
+    height: 14px;
+  }
+
+  .switch-wrap {
+    @apply relative inline-flex h-5 w-9 shrink-0 cursor-pointer;
+  }
+  .switch-wrap input {
+    @apply sr-only;
+  }
+  .switch-wrap .switch-track {
+    @apply block h-5 w-9 rounded-full bg-gray-600 transition-colors duration-200;
+  }
+  .switch-wrap input:checked + .switch-track {
+    @apply bg-brand;
+  }
+  .switch-wrap .switch-thumb {
+    @apply pointer-events-none absolute left-0.5 top-0.5 block h-4 w-4 rounded-full bg-white shadow transition-transform duration-200;
+    transform: translateX(0);
+  }
+  .switch-wrap input:checked ~ .switch-thumb {
+    transform: translateX(1rem);
+  }
+
+  .radio-base {
+    accent-color: #396cd8;
+    width: 14px;
+    height: 14px;
+  }
+
+  .select-base {
+    @apply rounded-md border border-gray-700 px-2 py-1 text-sm text-white outline-none;
+    background: rgba(15, 15, 15, 0.6);
+    font-family: inherit;
+  }
+  .select-base:focus {
+    @apply border-brand;
+  }
+}
