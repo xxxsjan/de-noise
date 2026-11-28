@@ -1,6 +1,7 @@
 <script setup>
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref } from "vue";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { useAudioPipeline } from "./composables/audio/useAudioPipeline.js";
 import PipelineEditor from "./components/PipelineEditor.vue";
 
@@ -51,12 +52,27 @@ function fmtDb(v) {
 /** 先画外壳再挂流水线，避免 init 阻塞首屏 */
 const pipelineReady = ref(false);
 
+let unlistenTray = null;
+
 onMounted(async () => {
   try {
     await pipeline.init({ autostart: true });
   } catch {}
   pipelineReady.value = true;
   checkVbCable();
+
+  // 托盘菜单启停：统一走前端，保证状态与偏好持久化一致
+  try {
+    unlistenTray = await listen("tray-set-processing", (event) => {
+      pipeline.setAudioProcessing(!!event.payload);
+    });
+  } catch {}
+});
+
+onUnmounted(() => {
+  try {
+    unlistenTray?.();
+  } catch {}
 });
 </script>
 
@@ -69,11 +85,12 @@ onMounted(async () => {
           style="background: #0a84ff"
           aria-hidden="true"
         >
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="h-4 w-4">
-            <path d="M12 3v10" />
-            <path d="M8 7v6a4 4 0 0 0 8 0V7" />
-            <path d="M5 21h14" />
-            <path d="M12 17v4" />
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" class="h-4 w-4">
+            <circle cx="12" cy="12" r="9" />
+            <rect x="9.4" y="5.5" width="5.2" height="7.6" rx="2.6" />
+            <path d="M12 13.1v2.9" />
+            <path d="M9 19h6" />
+            <path d="M5.8 11.6h1.6l1.2-2.2 1.4 4.4 1.6-6.2 1.4 4.2 1.2-2.2h1.6" />
           </svg>
         </span>
         <div class="min-w-0">

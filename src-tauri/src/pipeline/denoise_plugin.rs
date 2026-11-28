@@ -7,10 +7,12 @@ use crate::denoise::{self, DenoiseModel};
 
 /// 模型枚举索引 → 后端模型名
 fn model_name(index: f64) -> &'static str {
-    if index >= 0.5 {
-        denoise::MODEL_DEEPFILTER
-    } else {
-        denoise::MODEL_RNNOISE
+    // 顺序必须与 registry.rs 中 denoise 的 model.choices 一致
+    match index.round() as i64 {
+        1 => denoise::MODEL_DEEPFILTER,
+        2 => denoise::MODEL_PUREVOX_D,
+        3 => denoise::MODEL_PUREVOX_F,
+        _ => denoise::MODEL_RNNOISE,
     }
 }
 

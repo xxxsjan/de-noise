@@ -19,7 +19,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = ["devtools"] }
+tauri = { version = "2", features = ["devtools", "tray-icon"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 log = "0.4"
@@ -27,6 +27,8 @@ env_logger = "0.11"
 parking_lot = "0.12"
 crossbeam-channel = "0.5"
 rustfft = "6"
+realfft = "3"
+purevox_denoise_rust = { git = "https://github.com/a2heng/purevox_denoise_rust.git", rev = "87438efa0ba646c4c88e96351a776a61c9743644" }
 libloading = "0.8"
 nnnoiseless = { version = "0.5.2", default-features = false }
 chrono = "0.4"
@@ -43,3 +45,14 @@ windows = { version = "0.58", features = [
   "Win32_UI_Shell",
   "Win32_UI_Shell_PropertiesSystem",
 ] }
+
+# 纯 Rust 降噪推理是逐样本运算；开发构建也必须开优化，
+# 否则单跳耗时远超 10ms 预算，实时音频会撕裂。
+[profile.dev.package.purevox_denoise_rust]
+opt-level = 3
+
+[profile.dev.package.realfft]
+opt-level = 3
+
+[profile.dev.package.rustfft]
+opt-level = 3

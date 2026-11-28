@@ -56,45 +56,68 @@ let statsTimer = 0;
 let spectrumTimer = 0;
 let meterTimer = 0;
 
-// ── 启动提示音（WebAudio 纯合成，无需外部音频文件）──
+// ── 启停提示音（WebAudio 纯合成，无需外部音频文件）──
+// 移植自 PureVox 的 soft（柔和）预设：两个正弦音，开始上行、停止反序。
+// 参数（时长 / 衰减时间常数 / 峰值）与 PureVox src/cues.rs 保持一致。
 let _beepCtx = null;
-const BEEP_FREQ_HZ = 880; // A5 音，清脆
-const BEEP_DURATION_MS = 180;
-const BEEP_VOLUME = 1; // 0~1，单正弦波 0.7 峰值约 -3dBFS，够大不失真
+const CUE_PEAK = 0.6;
+/** 两个音的频率（开始顺序；停止时反序） */
+const CUE_NOTES_HZ = [587.33, 880.0]; // D5 → A5
+/** 每个位置上的持续时间与指数衰减时间常数（秒） */
+const CUE_SHAPES = [
+  { dur: 0.07, tau: 0.04 },
+  { dur: 0.08, tau: 0.045 },
+];
+const CUE_ATTACK = 0.004;
 
 /**
- * 播放一声短促的"滴"（单例 AudioContext + 重放前重置，避免并发叠加）
+ * 播放柔和提示音（单例 AudioContext，用户手势内调用不会被 autoplay 拦截）
+ * @param {boolean} reverse true = 停止音（880 → 587.33），false = 开始音（587.33 → 880）
  */
-function playBeep() {
+function playSoftCue(reverse = false) {
   try {
-    // 单例 AudioContext（用户手势回调内调用，不会被 autoplay 拦截）
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return;
     if (!_beepCtx) _beepCtx = new AC();
     if (_beepCtx.state === "suspended") _beepCtx.resume().catch(() => {});
 
     const ctx = _beepCtx;
-    const now = ctx.currentTime;
+    const freqs = reverse ? [...CUE_NOTES_HZ].reverse() : CUE_NOTES_HZ;
+    let cursor = ctx.currentTime;
 
-    // 振荡器：880Hz 正弦波
-    const osc = ctx.createOscillator();
-    osc.type = "sine";
-    osc.frequency.setValueAtTime(BEEP_FREQ_HZ, now);
+    freqs.forEach((freq, i) => {
+      const { dur, tau } = CUE_SHAPES[i];
+      const t0 = cursor;
+      cursor += dur;
 
-    // 增益：快速 attack + 中等 release，听起来干净利落
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0, now);
-    gain.gain.linearRampToValueAtTime(BEEP_VOLUME, now + 0.005); // 5ms attack
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + BEEP_DURATION_MS / 1000);
+      const osc = ctx.createOscillator();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(freq, t0);
 
-    osc.connect(gain);
-    gain.connect(ctx.destination);
+      // 4ms 线性起音 + 以 tau 为时间常数的指数衰减（无咔哒）
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0, t0);
+      gain.gain.linearRampToValueAtTime(CUE_PEAK, t0 + CUE_ATTACK);
+      gain.gain.setTargetAtTime(0, t0 + CUE_ATTACK, tau);
 
-    osc.start(now);
-    osc.stop(now + BEEP_DURATION_MS / 1000 + 0.02);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t0);
+      osc.stop(t0 + dur + 0.005);
+    });
   } catch (e) {
     console.warn("[pipeline] 提示音播放失败", e);
   }
+}
+
+/** 开始降噪：上行柔和双音 */
+function playStartSound() {
+  playSoftCue(false);
+}
+
+/** 暂停/停止降噪：同一组音反序播放 */
+function playStopSound() {
+  playSoftCue(true);
 }
 
 // ── 工具 ────────────────────────────────────────────────────
@@ -402,7 +425,7 @@ export function useAudioPipeline() {
         try {
           await invoke("pl_start", { config: cloneConfig(state.config) });
           state.running = true;
-          playBeep();
+          playStartSound();
           startStatsPolling();
         } catch (e) {
           console.error("[pipeline] 启动失败", e);
@@ -418,6 +441,7 @@ export function useAudioPipeline() {
         }
         state.running = false;
         stopStatsPolling();
+        playStopSound();
       }
     },
 

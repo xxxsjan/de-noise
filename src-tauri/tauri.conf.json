@@ -14,7 +14,7 @@
       {
         "label": "main",
         "title": "dmdenoise 降噪",
-        "width": 920,
+        "width": 680,
         "height": 780,
         "minWidth": 680,
         "minHeight": 520,
@@ -36,7 +36,11 @@
       "icons/icon.ico"
     ],
     "resources": {
-      "resources/deepfilter/deepfilter_runtime_bridge.dll": "deepfilter/deepfilter_runtime_bridge.dll"
+      "resources/deepfilter/deepfilter_runtime_bridge.dll": "deepfilter/deepfilter_runtime_bridge.dll",
+      "resources/purevox/purevox_denoise_202611d/meta.json": "purevox/purevox_denoise_202611d/meta.json",
+      "resources/purevox/purevox_denoise_202611d/weights.safetensors": "purevox/purevox_denoise_202611d/weights.safetensors",
+      "resources/purevox/purevox_denoise_202611f/meta.json": "purevox/purevox_denoise_202611f/meta.json",
+      "resources/purevox/purevox_denoise_202611f/weights.safetensors": "purevox/purevox_denoise_202611f/weights.safetensors"
     }
   }
 }

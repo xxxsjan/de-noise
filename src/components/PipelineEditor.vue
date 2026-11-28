@@ -185,7 +185,7 @@
           <canvas
             :ref="(el) => setMeterCanvas(node.id, el)"
             width="360"
-            height="28"
+            height="20"
             class="w-full rounded-[10px] border-0"
             style="background: rgba(0, 0, 0, 0.4)"
           ></canvas>

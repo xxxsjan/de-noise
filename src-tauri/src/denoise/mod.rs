@@ -1,7 +1,9 @@
 mod deepfilter;
+mod purevox;
 mod rnnoise;
 
 use deepfilter::DeepFilterFFI;
+use purevox::PurevoxModel;
 use rnnoise::RnnoiseModel;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -62,10 +64,17 @@ pub const FRAME_SIZE: usize = 480;
 /// 可选模型名（前端下拉框值 → 后端模型名）
 pub const MODEL_RNNOISE: &str = "RNNoise";
 pub const MODEL_DEEPFILTER: &str = "DeepFilterNet3";
+pub const MODEL_PUREVOX_D: &str = "PureVox-202611d";
+pub const MODEL_PUREVOX_F: &str = "PureVox-202611f";
 
 /// 列出所有可用模型
 pub fn list_models() -> Vec<&'static str> {
-    vec![MODEL_RNNOISE, MODEL_DEEPFILTER]
+    vec![
+        MODEL_RNNOISE,
+        MODEL_DEEPFILTER,
+        MODEL_PUREVOX_D,
+        MODEL_PUREVOX_F,
+    ]
 }
 
 /// 在给定基准目录下解析 DLL 所在目录。
@@ -110,8 +119,68 @@ pub fn create_model(name: &str, resource_dir: Option<&Path>) -> Box<dyn DenoiseM
             }
             Box::new(RnnoiseModel::new())
         }
+        MODEL_PUREVOX_D | MODEL_PUREVOX_F => {
+            let preset = purevox_preset(name).expect("purevox preset");
+            let dir = resource_dir
+                .and_then(|d| resolve_purevox_dir(d, preset))
+                .or_else(|| app_resource_dir().and_then(|p| resolve_purevox_dir(&p, preset)))
+                .or_else(|| default_purevox_dir(preset));
+            if let Some(dir) = dir {
+                match PurevoxModel::load(&dir, name) {
+                    Ok(m) => {
+                        log::info!("DENOISE: PureVox loaded from {:?}", dir);
+                        return Box::new(m);
+                    }
+                    Err(e) => {
+                        log::warn!("DENOISE: PureVox 加载失败，回退 RNNoise: {e}");
+                    }
+                }
+            } else {
+                log::warn!("DENOISE: 未找到 PureVox 资源目录，回退 RNNoise");
+            }
+            Box::new(RnnoiseModel::new())
+        }
         _ => Box::new(RnnoiseModel::new()),
     }
+}
+
+/// 显示名 → 模型目录名
+fn purevox_preset(name: &str) -> Option<&'static str> {
+    match name {
+        MODEL_PUREVOX_D => Some("purevox_denoise_202611d"),
+        MODEL_PUREVOX_F => Some("purevox_denoise_202611f"),
+        _ => None,
+    }
+}
+
+fn is_purevox_model_dir(p: &Path) -> bool {
+    p.join("meta.json").exists() && p.join("weights.safetensors").exists()
+}
+
+/// 在给定基准目录下解析 PureVox 模型目录（兼容 `resources/purevox/` 子目录布局）
+fn resolve_purevox_dir(base: &Path, preset: &str) -> Option<PathBuf> {
+    [base.join("purevox").join(preset), base.join(preset)]
+        .into_iter()
+        .find(|p| is_purevox_model_dir(p))
+}
+
+/// 默认资源目录搜索路径（开发态 / 便携版）
+fn default_purevox_dir(preset: &str) -> Option<PathBuf> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join("purevox").join(preset));
+            candidates.push(dir.join("resources").join("purevox").join(preset));
+        }
+    }
+    candidates.push(PathBuf::from("resources").join("purevox").join(preset));
+    candidates.push(
+        PathBuf::from("src-tauri")
+            .join("resources")
+            .join("purevox")
+            .join(preset),
+    );
+    candidates.into_iter().find(|p| is_purevox_model_dir(p))
 }
 
 /// DeepFilterNet3 DLL 是否可用（用于前端隐藏不可用的模型选项）
