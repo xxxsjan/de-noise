@@ -11,7 +11,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { reactive, readonly } from "vue";
 
-const PREFS_KEY = "dmdenoise.pipeline.config";
+const PREFS_KEY = "de-noise.pipeline.config";
 
 /** 默认管线：输入 → 音平表 → 自动增益 → 音平表 → 降噪 → 音平表 → 输出 */
 function defaultConfig() {

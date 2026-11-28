@@ -85,17 +85,15 @@ onUnmounted(() => {
           style="background: #0a84ff"
           aria-hidden="true"
         >
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" class="h-4 w-4">
-            <circle cx="12" cy="12" r="9" />
-            <rect x="9.4" y="5.5" width="5.2" height="7.6" rx="2.6" />
-            <path d="M12 13.1v2.9" />
-            <path d="M9 19h6" />
-            <path d="M5.8 11.6h1.6l1.2-2.2 1.4 4.4 1.6-6.2 1.4 4.2 1.2-2.2h1.6" />
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="h-4 w-4">
+            <rect x="9.3" y="4.5" width="5.4" height="8" rx="2.7" />
+            <path d="M12 12.5v3" />
+            <path d="M8.8 19.2h6.4" />
+            <path d="M7.6 12.2h1.4l1.2-2.2 1.4 4.4 1.6-6.2 1.4 4.2 1.2-2.2h1.4" />
           </svg>
         </span>
         <div class="min-w-0">
-          <div class="truncate text-[15px] font-semibold tracking-tight">dmdenoise 降噪</div>
-          <div class="truncate text-[11px] text-[#8e8e93]">RNNoise / DeepFilterNet3 实时麦克风降噪</div>
+          <div class="truncate text-[15px] font-semibold tracking-tight">de-noise 降噪</div>
         </div>
       </div>
 

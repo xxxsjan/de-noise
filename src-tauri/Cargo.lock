@@ -640,6 +640,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "de-noise"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "crossbeam-channel",
+ "env_logger",
+ "libloading 0.8.9",
+ "log",
+ "nnnoiseless",
+ "parking_lot",
+ "purevox_denoise_rust",
+ "realfft",
+ "rustfft",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "windows 0.58.0",
+]
+
+[[package]]
 name = "deranged"
 version = "0.5.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -755,27 +776,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
-]
-
-[[package]]
-name = "dmdenoise"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "crossbeam-channel",
- "env_logger",
- "libloading 0.8.9",
- "log",
- "nnnoiseless",
- "parking_lot",
- "purevox_denoise_rust",
- "realfft",
- "rustfft",
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
- "windows 0.58.0",
 ]
 
 [[package]]

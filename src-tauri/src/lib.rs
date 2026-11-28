@@ -1,4 +1,4 @@
-//! dmdenoise：独立麦克风降噪工具。
+//! de-noise：独立麦克风降噪工具。
 //!
 //! 从弹幕机（danmu-ji）中抽离出的降噪功能：
 //!   WASAPI 采集 → 插件链（音平表 / AGC / 增益 / 降噪 / 频谱）→ WASAPI 渲染
@@ -152,7 +152,7 @@ pub fn run() {
             )?;
 
             let mut tray = TrayIconBuilder::new()
-                .tooltip("dmdenoise 降噪")
+                .tooltip("de-noise 降噪")
                 .menu(&menu)
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id.as_ref() {

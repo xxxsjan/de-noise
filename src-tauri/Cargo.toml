@@ -1,5 +1,5 @@
 [package]
-name = "dmdenoise"
+name = "de-noise"
 version = "0.1.0"
 description = "独立麦克风降噪工具（RNNoise / DeepFilterNet3）"
 authors = ["you"]
@@ -12,7 +12,7 @@ unused_imports = "allow"
 unused_variables = "allow"
 
 [lib]
-name = "dmdenoise_lib"
+name = "de_noise_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

@@ -1,5 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    dmdenoise_lib::run()
+    de_noise_lib::run()
 }

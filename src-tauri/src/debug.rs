@@ -12,7 +12,7 @@ static DEBUG_LOG: Mutex<Option<BufWriter<File>>> = Mutex::new(None);
 pub fn init_debug_log(log_dir: Option<PathBuf>) {
     if let Some(dir) = log_dir {
         let _ = std::fs::create_dir_all(&dir);
-        let log_path = dir.join(format!("dmdenoise_{}.log", Local::now().format("%Y%m%d_%H%M%S")));
+        let log_path = dir.join(format!("de-noise_{}.log", Local::now().format("%Y%m%d_%H%M%S")));
         if let Ok(file) = OpenOptions::new()
             .create(true)
             .append(true)

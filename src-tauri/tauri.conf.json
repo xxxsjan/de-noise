@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "dmdenoise",
+  "productName": "de-noise",
   "version": "0.1.0",
-  "identifier": "com.admin.dmdenoise",
+  "identifier": "com.admin.de-noise",
   "build": {
     "beforeDevCommand": "pnpm dev",
     "devUrl": "http://localhost:1420",
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "dmdenoise 降噪",
+        "title": "de-noise 降噪",
         "width": 680,
         "height": 780,
         "minWidth": 680,

@@ -15,7 +15,7 @@ const PAD: usize = N_FFT / 2; // 480，center=True 的单侧补零
 // 起音保护：检测到能量陡增（话音起始）时，短暂混入干声，
 // 避免因果模型在掩码尚未打开时把首个音节压没。
 const ONSET_ABS_RMS: f32 = 0.0025; // 触发下限（normalized f32）
-const ONSET_RATIO: f32 = 3.0; // 当前跳 RMS 相对慢包络的陡增倍数
+const ONSET_RATIO: f32 = 2.5; // 快包络相对慢包络的陡增倍数
 const GUARD_HOPS: u32 = 4; // 保护时长 ≈ 40ms
 const GUARD_DECAY: f32 = 0.7; // 每跳干声占比衰减
 
@@ -53,7 +53,8 @@ pub struct PurevoxModel {
 
     strength: f32,
 
-    // 起音保护状态
+    // 起音保护状态（快/慢双包络）
+    env_fast: f32,
     env_slow: f32,
     guard: u32,
     guard_level: f32,
@@ -89,6 +90,7 @@ impl PurevoxModel {
             ifft_out: vec![0.0; N_FFT],
             out_hop: [0.0; HOP],
             strength: 0.5,
+            env_fast: 0.0,
             env_slow: 0.0,
             guard: 0,
             guard_level: 0.0,
@@ -162,12 +164,16 @@ impl DenoiseModel for PurevoxModel {
         if self.have_prev {
             let dry = self.prev_hop;
             let rms = (dry.iter().map(|v| v * v).sum::<f32>() / HOP as f32).sqrt();
-            if rms > ONSET_ABS_RMS && rms > self.env_slow * ONSET_RATIO {
+            // 快包络抓瞬时起音，慢包络跟踪电平；两者比值在话音起始处陡增，
+            // 静音期间慢包络能及时回落，因此每句话都能重新触发（不依赖重启）。
+            let fast_a = if rms > self.env_fast { 0.6 } else { 0.25 };
+            self.env_fast += (rms - self.env_fast) * fast_a;
+            let slow_a = if rms > self.env_slow { 0.12 } else { 0.08 };
+            self.env_slow += (rms - self.env_slow) * slow_a;
+            if rms > ONSET_ABS_RMS && self.env_fast > self.env_slow * ONSET_RATIO {
                 self.guard = GUARD_HOPS;
                 self.guard_level = 1.0;
             }
-            let a = if rms > self.env_slow { 0.3 } else { 0.02 };
-            self.env_slow += (rms - self.env_slow) * a;
 
             if self.guard > 0 {
                 let m = self.guard_level;
@@ -206,6 +212,7 @@ impl DenoiseModel for PurevoxModel {
         self.prev_recon.iter_mut().for_each(|v| *v = 0.0);
         self.cur_recon.iter_mut().for_each(|v| *v = 0.0);
         self.have_prev = false;
+        self.env_fast = 0.0;
         self.env_slow = 0.0;
         self.guard = 0;
         self.guard_level = 0.0;
