@@ -257,6 +257,11 @@ impl crate::wasapi_capture::FrameSink for PipelineRunner {
                 let _ = s.write(&buf);
             }
         }
+        // 底部状态栏：输入 = 采集到的原始电平，输出 = 整条链处理后的最终电平
+        crate::engine::set_levels(
+            crate::pipeline::meter_plugin::db_of_frame(frame),
+            crate::pipeline::meter_plugin::db_of_frame(&buf),
+        );
         crate::engine::inc_frames(1);
     }
 }

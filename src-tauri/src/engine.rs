@@ -8,7 +8,7 @@
 //! ⚠️ 音频线程（采集/渲染）在运行期间会拿这把锁，
 //!    所以**绝不能持锁 join 线程**（会死锁）。
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::OnceLock;
 
 use parking_lot::Mutex;
@@ -127,10 +127,6 @@ struct AudioEngineInner {
     running: Option<RunningPipeline>,
     /// 降噪开关（总开关之外的独立开关）
     denoise_on: bool,
-    /// 最近一帧的输入电平
-    last_in_db: f32,
-    /// 最近一帧的输出电平
-    last_out_db: f32,
 }
 
 // ──────────────────────────────────────────────────────────────────
@@ -139,6 +135,10 @@ struct AudioEngineInner {
 
 static FRAMES: AtomicU64 = AtomicU64::new(0);
 static DROPS: AtomicU64 = AtomicU64::new(0);
+/// 最近一帧的输入/输出电平（f32 位模式，-60.0 = 静音）。
+/// 音频线程写、UI 线程读，用原子量避免每帧抢引擎锁。
+static LAST_IN_DB_BITS: AtomicU32 = AtomicU32::new(0xC270_0000); // -60.0f32
+static LAST_OUT_DB_BITS: AtomicU32 = AtomicU32::new(0xC270_0000);
 static ENGINE: OnceLock<Mutex<AudioEngineInner>> = OnceLock::new();
 
 fn engine() -> &'static Mutex<AudioEngineInner> {
@@ -147,8 +147,6 @@ fn engine() -> &'static Mutex<AudioEngineInner> {
             config: PipelineConfig::default(),
             running: None,
             denoise_on: false,
-            last_in_db: -60.0,
-            last_out_db: -60.0,
         })
     })
 }
@@ -165,6 +163,12 @@ fn drops() -> u64 {
 }
 fn inc_drops() {
     DROPS.fetch_add(1, Ordering::Relaxed);
+}
+
+/// 音频线程每帧上报输入/输出电平（无锁原子写，避免与 UI 线程抢锁）
+pub(crate) fn set_levels(in_db: f32, out_db: f32) {
+    LAST_IN_DB_BITS.store(in_db.to_bits(), Ordering::Relaxed);
+    LAST_OUT_DB_BITS.store(out_db.to_bits(), Ordering::Relaxed);
 }
 
 // ──────────────────────────────────────────────────────────────────
@@ -406,13 +410,15 @@ pub fn get_stats() -> DenoiseStats {
         .filter(|n| n.enabled && node_role(n) == "processor")
         .count();
     let latency_ms = if running { 12.5 } else { 0.0 };
+    let in_db = f32::from_bits(LAST_IN_DB_BITS.load(Ordering::Relaxed));
+    let out_db = f32::from_bits(LAST_OUT_DB_BITS.load(Ordering::Relaxed));
     DenoiseStats {
         frames_processed: frames_processed(),
         drops: drops(),
         latency_ms,
-        input_db: e.last_in_db,
-        output_db: e.last_out_db,
-        nr_db: e.last_out_db - e.last_in_db,
+        input_db: in_db,
+        output_db: out_db,
+        nr_db: out_db - in_db,
         running,
         processor_count,
     }

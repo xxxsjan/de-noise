@@ -50,8 +50,8 @@ pub fn reset_levels() {
     }
 }
 
-/// 帧 RMS → dB
-fn db_of_frame(frame: &AudioFrame) -> f32 {
+/// 帧 RMS → dB（-60 表示静音）
+pub(crate) fn db_of_frame(frame: &AudioFrame) -> f32 {
     let mut sum = 0f64;
     for s in frame.iter() {
         sum += (*s as f64) * (*s as f64);
