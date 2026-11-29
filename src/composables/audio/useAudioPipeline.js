@@ -20,9 +20,9 @@ function defaultConfig() {
     nodes: [
       { kind: "input_device", id: "source-0", enabled: true, params: {}, options: { device_id: "" } },
       { kind: "level_meter", id: "level_meter-0", enabled: true, params: {}, options: {} },
-      { kind: "agc", id: "agc-0", enabled: true, params: { target_db: -30, speed: 0.15 }, options: {} },
-      { kind: "level_meter", id: "level_meter-1", enabled: true, params: {}, options: {} },
       { kind: "denoise", id: "denoise-0", enabled: true, params: { model: 0, strength: 1.0 }, options: {} },
+      { kind: "level_meter", id: "level_meter-1", enabled: true, params: {}, options: {} },
+      { kind: "agc", id: "agc-0", enabled: true, params: { target_db: -30, speed: 0.15 }, options: {} },
       {
         kind: "noise_gate",
         id: "noise_gate-0",

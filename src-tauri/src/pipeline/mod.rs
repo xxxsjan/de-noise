@@ -135,15 +135,16 @@ pub struct PipelineConfig {
 
 impl Default for PipelineConfig {
     fn default() -> Self {
-        // 默认链：输入 → 音平表 → 自动增益 → 音平表 → 降噪 → 噪声门 → 音平表 → 输出
+        // 默认链：输入 → 音平表 → 降噪 → 音平表 → 自动增益 → 噪声门 → 音平表 → 输出
+        // 降噪在 AGC 之前：让模型看到未经动态压缩的原始信号；AGC 仅对降噪后的干净语音做电平归一化。
         Self {
             audio_processing_on: false,
             nodes: vec![
                 PluginConfig::new("input_device", "source-0"),
                 PluginConfig::new("level_meter", "level_meter-0"),
-                PluginConfig::new("agc", "agc-0"),
-                PluginConfig::new("level_meter", "level_meter-1"),
                 PluginConfig::new("denoise", "denoise-0"),
+                PluginConfig::new("level_meter", "level_meter-1"),
+                PluginConfig::new("agc", "agc-0"),
                 PluginConfig::new("noise_gate", "noise_gate-0"),
                 PluginConfig::new("level_meter", "level_meter-2"),
                 PluginConfig::new("output_device", "sink-0"),
