@@ -9,7 +9,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "tauri": "tauri",
-    "tauri:build-single": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package.ps1 -Mode single",
+    "tauri:build-single": "node scripts/package.mjs --mode single",
+    "tauri:build-bundle": "node scripts/package.mjs --mode bundle",
     "tauri:build": "tauri build"
   },
   "dependencies": {
