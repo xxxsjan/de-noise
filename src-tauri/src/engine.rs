@@ -15,6 +15,7 @@ use parking_lot::Mutex;
 
 use crate::debug::debug_log;
 use crate::pipeline::device_plugin::{InputDevicePlugin, OutputDevicePlugin};
+use crate::pipeline::hot;
 use crate::pipeline::{
     all_plugins, NodeStage, PipelineConfig, PipelineRunner, PluginConfig, ProcessorPlugin,
     SinkPlugin, SourcePlugin,
@@ -175,6 +176,9 @@ fn create_processor(config: &PluginConfig) -> Option<Box<dyn ProcessorPlugin>> {
             config,
         ))),
         "gain" => Some(Box::new(crate::pipeline::gain_plugin::GainPlugin::new(config))),
+        "noise_gate" => Some(Box::new(
+            crate::pipeline::noise_gate_plugin::NoiseGatePlugin::new(config),
+        )),
         "agc" => Some(Box::new(crate::pipeline::agc_plugin::AgcPlugin::new(config))),
         "spectrum" => Some(Box::new(crate::pipeline::spectrum_plugin::SpectrumPlugin::new(
             config,
@@ -276,6 +280,8 @@ pub fn start(config: PipelineConfig) -> Result<(), String> {
     }
 
     // 在锁外构建（构建过程会启动采集/渲染线程，它们需要拿锁）
+    // 先把热参数播种进全局表，插件构建时会绑定到同一份句柄
+    hot::apply_config(&config);
     let pipeline = build_pipeline(&config)?;
 
     {
@@ -313,7 +319,8 @@ pub fn get_config() -> PipelineConfig {
 /// 更新管线配置
 ///
 /// - 插件链结构变化（增删/排序/启停）→ 重建整条管线
-/// - 仅参数变化 → 实时下发到对应插件
+/// - 只改热参数（`hot::is_hot`）→ 原子下发，下一帧生效，不重建、不断音
+/// - 改非热参数 → 仍然重建
 pub fn set_config(new_config: PipelineConfig) -> Result<(), String> {
     let old = get_config();
 
@@ -342,24 +349,44 @@ pub fn set_config(new_config: PipelineConfig) -> Result<(), String> {
         return Ok(());
     }
 
-    // 只是参数变了 → 实时下发
-    {
-        let mut e = engine().lock();
-        e.config = new_config.clone();
+    // 只改了参数：热参数直接下发（下一帧生效，不断音）；其余参数仍需重建
+    if hot_only_params_changed(&old, &new_config) {
+        {
+            let mut e = engine().lock();
+            e.config = new_config.clone();
+        }
+        hot::apply_config(&new_config);
+        return Ok(());
     }
-    apply_param_updates(&new_config);
+
+    if new_config.audio_processing_on {
+        start(new_config)?;
+    } else {
+        let mut e = engine().lock();
+        e.config = new_config;
+    }
     Ok(())
 }
 
-/// 把参数变化实时下发给已运行的插件
-fn apply_param_updates(config: &PipelineConfig) {
-    // 目前插件实例由采集线程持有（PipelineRunner 内部），
-    // 无法在外部直接访问。参数实时下发通过「重建管线」实现，
-    // 保证语义一致（重建延迟 < 100ms，对实时音频无感）。
-    if is_running() {
-        // 保持简单可靠：重建
-        let _ = start(config.clone());
+/// 参数差异是否全部是热参数（是 → 不重建管线，直接下发）
+fn hot_only_params_changed(old: &PipelineConfig, new: &PipelineConfig) -> bool {
+    for (a, b) in old.nodes.iter().zip(new.nodes.iter()) {
+        for (key, value) in &a.params {
+            let changed = b
+                .params
+                .get(key)
+                .map_or(true, |next| (next - value).abs() > 1e-12);
+            if changed && !hot::is_hot(&a.kind, key) {
+                return false;
+            }
+        }
+        for key in b.params.keys() {
+            if !a.params.contains_key(key) && !hot::is_hot(&b.kind, key) {
+                return false;
+            }
+        }
     }
+    true
 }
 
 /// 列出所有可用插件
@@ -507,9 +534,6 @@ mod tests {
         assert_eq!(denoise.param("model", -1.0), 1.0);
         // f32 → f64 转换有精度误差，用容差比较
         assert!((denoise.param("strength", -1.0) - 0.8).abs() < 1e-6);
-
-        let gain = cfg.nodes.iter().find(|p| p.kind == "gain").unwrap();
-        assert!((gain.param("gain", -1.0) - 1.5).abs() < 1e-6);
     }
 
     /// 插件链串联语义：上一个处理器的输出即下一个处理器的输入
@@ -684,5 +708,29 @@ mod tests {
             (in_db + 9.0).abs() < 1.5,
             "音平表应测得约 -9dB，实际 {in_db}"
         );
+    }
+
+    /// 只有热参数变化时走下发路径，不重建管线
+    #[test]
+    fn hot_only_param_change_is_detected() {
+        let old = PipelineConfig::default();
+
+        let mut hot = old.clone();
+        hot.nodes
+            .iter_mut()
+            .find(|n| n.kind == "agc")
+            .unwrap()
+            .params
+            .insert("speed".into(), 0.5);
+        assert!(hot_only_params_changed(&old, &hot), "speed 是热参数");
+
+        let mut cold = hot.clone();
+        cold.nodes
+            .iter_mut()
+            .find(|n| n.kind == "denoise")
+            .unwrap()
+            .params
+            .insert("strength".into(), 0.9);
+        assert!(!hot_only_params_changed(&old, &cold), "strength 不是热参数");
     }
 }

@@ -26,7 +26,7 @@ impl DenoisePlugin {
     pub fn new(config: &PluginConfig) -> Self {
         let kind = model_name(config.param("model", 0.0)).to_string();
         let mut model = denoise::create_model(&kind, None);
-        let strength = config.param("strength", 0.5) as f32;
+        let strength = config.param("strength", 1.0) as f32;
         model.update_strength(strength);
         Self {
             model,
@@ -44,14 +44,22 @@ impl ProcessorPlugin for DenoisePlugin {
     fn process(&mut self, frame: &mut AudioFrame) {
         // RNNoise / DeepFilterNet3 都要求 input 与 output 是不同缓冲
         // （部分实现会原地处理同一块内存），这里用临时缓冲避免别名问题。
+        let original = *frame;
         let mut out = [0.0f32; crate::pipeline::FRAME_SIZE];
-        self.model.process_frame(&mut out, frame);
+        self.model.process_frame(&mut out, &original);
+
+        // RNNoise 没有内部强度控制，通过原声 / 降噪声混合实现强度调节。
+        if self.strength < 1.0 && !self.model.has_internal_strength_control() {
+            for (denoised, &dry) in out.iter_mut().zip(original.iter()) {
+                *denoised = dry * (1.0 - self.strength) + *denoised * self.strength;
+            }
+        }
         frame.copy_from_slice(&out);
     }
 
     fn apply_config(&mut self, config: &PluginConfig) {
         let kind = model_name(config.param("model", 0.0)).to_string();
-        let strength = config.param("strength", 0.5) as f32;
+        let strength = config.param("strength", 1.0) as f32;
 
         // 模型变了 → 重建
         if kind != self.current_kind {

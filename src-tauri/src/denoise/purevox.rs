@@ -12,13 +12,6 @@ const HOP: usize = 480;
 const BINS: usize = N_FFT / 2 + 1; // 481
 const PAD: usize = N_FFT / 2; // 480，center=True 的单侧补零
 
-// 起音保护：检测到能量陡增（话音起始）时，短暂混入干声，
-// 避免因果模型在掩码尚未打开时把首个音节压没。
-const ONSET_ABS_RMS: f32 = 0.0025; // 触发下限（normalized f32）
-const ONSET_RATIO: f32 = 2.5; // 快包络相对慢包络的陡增倍数
-const GUARD_HOPS: u32 = 4; // 保护时长 ≈ 40ms
-const GUARD_DECAY: f32 = 0.7; // 每跳干声占比衰减
-
 /// PureVox 降噪模型（11d 家族：202611d / 202611f）
 ///
 /// purevox 是频域模型：每跳输入/输出 481 个复频点。本适配器把它包成管线要的
@@ -52,12 +45,6 @@ pub struct PurevoxModel {
     out_hop: [f32; HOP],
 
     strength: f32,
-
-    // 起音保护状态（快/慢双包络）
-    env_fast: f32,
-    env_slow: f32,
-    guard: u32,
-    guard_level: f32,
 }
 
 impl PurevoxModel {
@@ -89,18 +76,19 @@ impl PurevoxModel {
             spec_c: vec![Complex32::new(0.0, 0.0); BINS],
             ifft_out: vec![0.0; N_FFT],
             out_hop: [0.0; HOP],
-            strength: 0.5,
-            env_fast: 0.0,
-            env_slow: 0.0,
-            guard: 0,
-            guard_level: 0.0,
+            strength: 1.0,
         })
     }
 
-    fn floor_db(&self) -> f32 {
-        // 与 DeepFilterNet3 的 atten_lim 语义对齐：
-        // strength 0 → 0dB（近似直通），1 → -100dB（最大衰减）
-        -(self.strength.clamp(0.0, 1.0) * 100.0)
+    /// strength=1.0 → None：使用模型原生 mask（meta 里 floor_db=null，无底限，
+    /// 与 PureVox 官方一致，最大抑制）；strength<1.0 → 用 floor_db 限制最大衰减。
+    fn floor_db(&self) -> Option<f32> {
+        let s = self.strength.clamp(0.0, 1.0);
+        if s >= 1.0 {
+            None
+        } else {
+            Some(-(s * 100.0))
+        }
     }
 }
 
@@ -130,9 +118,12 @@ impl DenoiseModel for PurevoxModel {
             self.spec_f32[BINS + b] = self.spec_in[b].im;
         }
 
-        let den = self
-            .engine
-            .process_hop_with_ctrl(&self.spec_f32, (self.floor_db(), 1.0));
+        let den = match self.floor_db() {
+            // 无底限：与 PureVox 官方一致，直接走模型原生 mask（最大抑制）
+            None => self.engine.process_hop(&self.spec_f32),
+            // 有底限：限制最大衰减，降低降噪力度
+            Some(floor) => self.engine.process_hop_with_ctrl(&self.spec_f32, (floor, 1.0)),
+        };
 
         // 逆向变换
         for b in 0..BINS {
@@ -158,31 +149,6 @@ impl DenoiseModel for PurevoxModel {
             }
         } else {
             self.out_hop.iter_mut().for_each(|v| *v = 0.0);
-        }
-
-        // 起音保护：被输出的这一跳（prev_hop）若干声能量陡增，短暂混入干声
-        if self.have_prev {
-            let dry = self.prev_hop;
-            let rms = (dry.iter().map(|v| v * v).sum::<f32>() / HOP as f32).sqrt();
-            // 快包络抓瞬时起音，慢包络跟踪电平；两者比值在话音起始处陡增，
-            // 静音期间慢包络能及时回落，因此每句话都能重新触发（不依赖重启）。
-            let fast_a = if rms > self.env_fast { 0.6 } else { 0.25 };
-            self.env_fast += (rms - self.env_fast) * fast_a;
-            let slow_a = if rms > self.env_slow { 0.12 } else { 0.08 };
-            self.env_slow += (rms - self.env_slow) * slow_a;
-            if rms > ONSET_ABS_RMS && self.env_fast > self.env_slow * ONSET_RATIO {
-                self.guard = GUARD_HOPS;
-                self.guard_level = 1.0;
-            }
-
-            if self.guard > 0 {
-                let m = self.guard_level;
-                self.guard_level *= GUARD_DECAY;
-                self.guard -= 1;
-                for j in 0..HOP {
-                    self.out_hop[j] = m * dry[j] + (1.0 - m) * self.out_hop[j];
-                }
-            }
         }
 
         for (o, s) in output.iter_mut().zip(self.out_hop.iter()) {
@@ -212,10 +178,6 @@ impl DenoiseModel for PurevoxModel {
         self.prev_recon.iter_mut().for_each(|v| *v = 0.0);
         self.cur_recon.iter_mut().for_each(|v| *v = 0.0);
         self.have_prev = false;
-        self.env_fast = 0.0;
-        self.env_slow = 0.0;
-        self.guard = 0;
-        self.guard_level = 0.0;
     }
 }
 

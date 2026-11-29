@@ -25,7 +25,9 @@ pub mod agc_plugin;
 pub mod denoise_plugin;
 pub mod device_plugin;
 pub mod gain_plugin;
+pub mod hot;
 pub mod meter_plugin;
+pub mod noise_gate_plugin;
 pub mod registry;
 pub mod spectrum_plugin;
 
@@ -133,7 +135,7 @@ pub struct PipelineConfig {
 
 impl Default for PipelineConfig {
     fn default() -> Self {
-        // 默认链：输入 → 音平表 → 自动增益 → 音平表 → 降噪 → 音平表 → 输出
+        // 默认链：输入 → 音平表 → 自动增益 → 音平表 → 降噪 → 噪声门 → 音平表 → 输出
         Self {
             audio_processing_on: false,
             nodes: vec![
@@ -142,6 +144,7 @@ impl Default for PipelineConfig {
                 PluginConfig::new("agc", "agc-0"),
                 PluginConfig::new("level_meter", "level_meter-1"),
                 PluginConfig::new("denoise", "denoise-0"),
+                PluginConfig::new("noise_gate", "noise_gate-0"),
                 PluginConfig::new("level_meter", "level_meter-2"),
                 PluginConfig::new("output_device", "sink-0"),
             ],

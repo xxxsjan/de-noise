@@ -13,16 +13,29 @@ import { reactive, readonly } from "vue";
 
 const PREFS_KEY = "de-noise.pipeline.config";
 
-/** 默认管线：输入 → 音平表 → 自动增益 → 音平表 → 降噪 → 音平表 → 输出 */
+/** 默认管线：输入 → 音平表 → 自动增益 → 音平表 → 降噪 → 噪声门 → 音平表 → 输出 */
 function defaultConfig() {
   return {
     audioProcessingOn: false,
     nodes: [
       { kind: "input_device", id: "source-0", enabled: true, params: {}, options: { device_id: "" } },
       { kind: "level_meter", id: "level_meter-0", enabled: true, params: {}, options: {} },
-      { kind: "agc", id: "agc-0", enabled: true, params: { target_db: -30 }, options: {} },
+      { kind: "agc", id: "agc-0", enabled: true, params: { target_db: -30, speed: 0.15 }, options: {} },
       { kind: "level_meter", id: "level_meter-1", enabled: true, params: {}, options: {} },
-      { kind: "denoise", id: "denoise-0", enabled: true, params: { model: 0, strength: 0.5 }, options: {} },
+      { kind: "denoise", id: "denoise-0", enabled: true, params: { model: 0, strength: 1.0 }, options: {} },
+      {
+        kind: "noise_gate",
+        id: "noise_gate-0",
+        enabled: true,
+        params: {
+          close_threshold: -32,
+          open_threshold: -26,
+          attack_time: 25,
+          hold_time: 200,
+          release_time: 150,
+        },
+        options: {},
+      },
       { kind: "level_meter", id: "level_meter-2", enabled: true, params: {}, options: {} },
       { kind: "output_device", id: "sink-0", enabled: true, params: {}, options: { device_id: "" } },
     ],
