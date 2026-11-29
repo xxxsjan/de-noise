@@ -82,7 +82,9 @@ impl DenoiseSettings {
                     n.params.insert("strength".into(), self.strength as f64);
                 }
                 "gain" => {
-                    n.params.insert("gain".into(), self.mic_gain as f64 / 100.0);
+                    // 旧设置的 mic_gain 是百分比（100 = 原音量）；新 gain 参数是 dB。
+                    let ratio = (self.mic_gain as f64 / 100.0).max(1e-3);
+                    n.params.insert("gain".into(), 20.0 * ratio.log10());
                 }
                 _ => {}
             }
@@ -539,16 +541,16 @@ mod tests {
     /// 插件链串联语义：上一个处理器的输出即下一个处理器的输入
     #[test]
     fn processors_are_chained_in_order() {
-        // 两个增益插件：先 ×2 再 ×3 → 结果 ×6
+        // 两个增益插件：先 +6.02 dB(×2) 再 +9.54 dB(×3) → 结果 ×6
         let plugins = vec![
             {
                 let mut p = PluginConfig::new("gain", "g1");
-                p.params.insert("gain".into(), 2.0);
+                p.params.insert("gain".into(), 20.0 * 2.0f64.log10());
                 p
             },
             {
                 let mut p = PluginConfig::new("gain", "g2");
-                p.params.insert("gain".into(), 3.0);
+                p.params.insert("gain".into(), 20.0 * 3.0f64.log10());
                 p
             },
         ];
