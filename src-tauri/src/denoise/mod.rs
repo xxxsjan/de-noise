@@ -23,6 +23,75 @@ pub fn app_resource_dir() -> Option<PathBuf> {
 }
 
 // ──────────────────────────────────────────────────────────────────
+// 单文件构建（embed-models）：模型资源编进 exe，启动时释放到临时目录
+// ──────────────────────────────────────────────────────────────────
+
+#[cfg(feature = "embed-models")]
+mod embedded {
+    pub const DEEPFILTER_DLL: &[u8] =
+        include_bytes!("../../resources/deepfilter/deepfilter_runtime_bridge.dll");
+    pub const PUREVOX_D_META: &[u8] =
+        include_bytes!("../../resources/purevox/purevox_denoise_202611d/meta.json");
+    pub const PUREVOX_D_WEIGHTS: &[u8] =
+        include_bytes!("../../resources/purevox/purevox_denoise_202611d/weights.safetensors");
+    pub const PUREVOX_F_META: &[u8] =
+        include_bytes!("../../resources/purevox/purevox_denoise_202611f/meta.json");
+    pub const PUREVOX_F_WEIGHTS: &[u8] =
+        include_bytes!("../../resources/purevox/purevox_denoise_202611f/weights.safetensors");
+}
+
+/// 把内嵌资源释放到临时目录，返回可直接交给 `set_resource_dir` 的根目录。
+///
+/// 目录按版本隔离，避免升级后读到上一次残留的旧权重；
+/// 大小一致即视为已释放，跳过重复写盘。
+#[cfg(feature = "embed-models")]
+pub fn prepare_embedded_resources() -> Option<PathBuf> {
+    use std::fs;
+
+    let root = std::env::temp_dir()
+        .join("de-noise-embedded")
+        .join(env!("CARGO_PKG_VERSION"));
+    let files: [(&str, &[u8]); 5] = [
+        (
+            "deepfilter/deepfilter_runtime_bridge.dll",
+            embedded::DEEPFILTER_DLL,
+        ),
+        (
+            "purevox/purevox_denoise_202611d/meta.json",
+            embedded::PUREVOX_D_META,
+        ),
+        (
+            "purevox/purevox_denoise_202611d/weights.safetensors",
+            embedded::PUREVOX_D_WEIGHTS,
+        ),
+        (
+            "purevox/purevox_denoise_202611f/meta.json",
+            embedded::PUREVOX_F_META,
+        ),
+        (
+            "purevox/purevox_denoise_202611f/weights.safetensors",
+            embedded::PUREVOX_F_WEIGHTS,
+        ),
+    ];
+
+    for (rel, bytes) in files {
+        let path = root.join(rel);
+        let written = fs::metadata(&path)
+            .map(|m| m.len() as usize == bytes.len())
+            .unwrap_or(false);
+        if written {
+            continue;
+        }
+        let parent = path.parent()?;
+        fs::create_dir_all(parent).ok()?;
+        fs::write(&path, bytes).ok()?;
+    }
+
+    log::info!("DENOISE: 内嵌模型资源已释放到 {:?}", root);
+    Some(root)
+}
+
+// ──────────────────────────────────────────────────────────────────
 // 实际生效模型状态 / 回退通知
 // ──────────────────────────────────────────────────────────────────
 

@@ -15,6 +15,10 @@ unused_variables = "allow"
 name = "de_noise_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+[features]
+# 把降噪模型资源编进 exe，产出单文件程序（运行时释放到临时目录）
+embed-models = []
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 

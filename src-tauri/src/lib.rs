@@ -132,7 +132,13 @@ pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
             // 注入资源目录（DeepFilterNet3 DLL / PureVox 权重查找用）
-            if let Ok(dir) = app.path().resource_dir() {
+            // 单文件构建（embed-models）优先用 exe 内嵌并释放出来的资源
+            #[cfg(feature = "embed-models")]
+            let resource_dir = denoise::prepare_embedded_resources()
+                .or_else(|| app.path().resource_dir().ok());
+            #[cfg(not(feature = "embed-models"))]
+            let resource_dir = app.path().resource_dir().ok();
+            if let Some(dir) = resource_dir {
                 denoise::set_resource_dir(dir);
             }
             // 注入降噪模型回退事件发射器（保持 denoise 模块不依赖 tauri）
