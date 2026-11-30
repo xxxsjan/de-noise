@@ -1,18 +1,43 @@
 import { spawnSync, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import readline from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
+import {
+  applyVersion,
+  clearVersionBackup,
+  createVersionBackup,
+  isValidVersion,
+  nextVersion,
+  readCurrentVersion,
+  readVersionBackup,
+  restoreVersionBackup,
+} from './version.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const isWindows = process.platform === 'win32';
 
-function parseMode(argv) {
-  const idx = argv.indexOf('--mode');
-  const mode = idx === -1 ? 'bundle' : argv[idx + 1];
-  if (mode !== 'single' && mode !== 'bundle') {
-    throw new Error(`invalid --mode: ${mode} (expected "single" or "bundle")`);
+function parseArgs(argv) {
+  const opts = { mode: 'bundle', version: null, bump: true };
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === '--mode') {
+      i += 1;
+      opts.mode = argv[i];
+      if (opts.mode !== 'single' && opts.mode !== 'bundle') {
+        throw new Error(`invalid --mode: ${opts.mode} (expected "single" or "bundle")`);
+      }
+    } else if (arg === '--version') {
+      i += 1;
+      opts.version = argv[i] ?? '';
+      if (!isValidVersion(opts.version)) throw new Error(`invalid --version: ${opts.version}`);
+    } else if (arg === '--no-bump') {
+      opts.bump = false;
+    } else {
+      throw new Error(`unknown argument: ${arg}`);
+    }
   }
-  return mode;
+  return opts;
 }
 
 function run(cmd, args, opts = {}) {
@@ -21,9 +46,66 @@ function run(cmd, args, opts = {}) {
   if (result.status !== 0) throw new Error(`${cmd} failed (exit ${result.status})`);
 }
 
-function main() {
-  const mode = parseMode(process.argv.slice(2));
+function ask(question) {
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+  return rl.question(question).then(
+    (answer) => {
+      rl.close();
+      return answer.trim();
+    },
+    () => {
+      rl.close();
+      return '';
+    }
+  );
+}
 
+async function promptVersion(current) {
+  const patch = nextVersion(current, 'patch');
+  if (!patch) {
+    console.log(`当前版本号：${current}`);
+    console.log('当前版本不是 x.y.z，跳过版本号升级');
+    return null;
+  }
+  const answer = await ask(`是否升级版本号 ${current} → ${patch}？[y/N]：`);
+  return /^y/i.test(answer) ? patch : null;
+}
+
+async function resolveLeftoverBackup() {
+  const backup = readVersionBackup(root);
+  if (!backup) return;
+  console.warn(`检测到上次打包未正常结束：${backup.from} → ${backup.to}（${backup.createdAt}）`);
+  let restore = true;
+  if (process.stdin.isTTY) {
+    const answer = await ask(`版本号回退到 ${backup.from} 吗？[Y/n]：`);
+    restore = !/^n/i.test(answer);
+  } else {
+    console.warn('非交互环境，自动回退');
+  }
+  if (restore) {
+    const restored = restoreVersionBackup(root);
+    console.log(`版本号已回退到 ${restored.from}`);
+  } else {
+    clearVersionBackup(root);
+    console.warn('保留当前版本号，备份已清除');
+  }
+}
+
+function installSignalHandlers() {
+  const handler = (signal) => {
+    try {
+      const backup = restoreVersionBackup(root);
+      if (backup) console.error(`\n收到 ${signal}，版本号已回退到 ${backup.from}`);
+    } catch {
+      // 备份不可读时无法回退，保留现场交给下次启动处理
+    }
+    process.exit(signal === 'SIGINT' ? 130 : 143);
+  };
+  process.once('SIGINT', handler);
+  process.once('SIGTERM', handler);
+}
+
+function packageApp(mode) {
   const tauriArgs = ['exec', 'tauri', 'build', '--no-bundle'];
   if (mode === 'single') {
     tauriArgs.push('--features', 'embed-models');
@@ -46,8 +128,7 @@ function main() {
   if (!fs.existsSync(exe)) throw new Error(`exe not found: ${exe}`);
 
   // Version comes from tauri.conf.json, same source the bundler uses.
-  const tauriConfPath = path.join(root, 'src-tauri', 'tauri.conf.json');
-  const version = JSON.parse(fs.readFileSync(tauriConfPath, 'utf8')).version;
+  const version = readCurrentVersion(root);
   if (!version) throw new Error('version missing in tauri.conf.json');
 
   // Packaging output stays inside the project (<root>/release/portable) so it
@@ -79,9 +160,47 @@ function main() {
   console.log(`zip: ${zip}`);
 }
 
-try {
-  main();
-} catch (err) {
+async function main() {
+  const { mode, version, bump } = parseArgs(process.argv.slice(2));
+  installSignalHandlers();
+  await resolveLeftoverBackup();
+
+  const current = readCurrentVersion(root);
+  let target = version;
+  if (!target && bump && process.stdin.isTTY) {
+    target = await promptVersion(current);
+  } else if (!target && bump) {
+    console.log(`当前版本号：${current}`);
+    console.log('非交互环境，跳过版本号升级（可用 --version 指定）');
+  } else if (!target) {
+    console.log(`当前版本号：${current}（--no-bump，跳过升级）`);
+  }
+  if (target === current) target = null;
+
+  if (target) {
+    // 先写盘再打包：失败时由 catch/信号处理回退
+    createVersionBackup(root, current, target);
+    applyVersion(root, target);
+    console.log(`版本号：${current} → ${target}（打包失败会自动回退）`);
+  } else {
+    console.log(`版本号保持 ${current}`);
+  }
+
+  try {
+    packageApp(mode);
+  } catch (err) {
+    if (target && readVersionBackup(root)) {
+      restoreVersionBackup(root);
+      console.error(`打包失败，版本号已回退到 ${current}`);
+    }
+    throw err;
+  }
+
+  if (target) clearVersionBackup(root);
+  console.log(`打包完成，版本号 ${readCurrentVersion(root)} 已生效`);
+}
+
+main().catch((err) => {
   console.error(err instanceof Error ? err.message : String(err));
   process.exitCode = 1;
-}
+});

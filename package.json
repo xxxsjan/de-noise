@@ -5,12 +5,12 @@
   "type": "module",
   "scripts": {
     "tauri:dev": "tauri dev",
+    "build-single": "node scripts/package.mjs --mode single",
+    "build-bundle": "node scripts/package.mjs --mode bundle",
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
     "tauri": "tauri",
-    "tauri:build-single": "node scripts/package.mjs --mode single",
-    "tauri:build-bundle": "node scripts/package.mjs --mode bundle",
     "tauri:build": "tauri build"
   },
   "dependencies": {
